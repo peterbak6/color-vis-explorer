@@ -1,9 +1,9 @@
 # Color Vis Explorer
 
 A classroom tool, the sibling of Map, Time and Scatterplot Vis Explorer.
-Start from a few colors (a preset, an image, or hex codes) and build a **perceptually even sequential palette** around them:
-lightness rises at every step, neighbouring steps differ by the same amount (CIEDE2000), and one chosen **hero** color is kept exactly.
-A closed-by-default **color-space explorer** compares the same colors interpolated in RGB, HSL, CIELAB, LCh, OKLab and OKLCH.
+Start from one or more colors (a preset, an image, a color picker or hex codes) and build a **perceptually even sequential palette** through them:
+lightness rises at every step and neighbouring steps differ by the same amount (CIEDE2000). Your colors shape the path; pin one to keep it exact.
+Edit any color or the proposed ends in two linked views (hue × chroma, lightness × chroma) and see the palette in use on hexagon maps.
 
 ```bash
 npm install

@@ -2,11 +2,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {deltaE2000, hexToLab, labToHex, labToLch, maxChroma, rgbToHsl, hexToRgb, rgbToOklab, clipToGamut, labInGamut} from './color.ts';
 import {dominantColors, kmeans} from './extract.ts';
-import {asGiven, defaultSettings, describeAnchors, generate, plan, stepsOf, type Settings} from './palette.ts';
-import {compareSpaces} from './spaces.ts';
+import {DEFAULT_SETTINGS, generate, hueCheck, splitSteps} from './palette.ts';
 
 const close = (a: number, b: number, tol: number, msg = '') => assert.ok(Math.abs(a - b) <= tol, `${msg} expected ${b} ± ${tol}, got ${a}`);
-const SALMON = ['#fb6246', '#e59c1e', '#f5de31', '#ada01f', '#bbc0cd'].map(hex => ({hex}));
+const A = (...hex: string[]) => hex.map(h => ({hex: h}));
 
 test('CIELAB and LCh of reference colours (values from colour-science)', () => {
   const lab = hexToLab('#FB6246'); close(lab[0], 61.4, 0.15); close(lab[1], 56.9, 0.3); close(lab[2], 45.9, 0.3);
@@ -39,39 +38,69 @@ test('k-means is deterministic and finds two clear clusters', () => {
   const px: number[] = []; for (let i = 0; i < 30; i++) px.push(255, 0, 0, 255); for (let i = 0; i < 10; i++) px.push(0, 0, 255, 255); px.push(0, 255, 0, 0);
   const d = dominantColors(px, 2); assert.equal(d[0].hex, '#ff0000'); close(d[0].share, 0.75, 1e-9);
 });
-test('salmon: anchor rules drop the neutral and the olive, keep the orange', () => {
-  const info = describeAnchors(SALMON);
-  const s = defaultSettings(SALMON);
-  assert.deepEqual(s.enabled, [true, true, true, true, false]);       // gray-blue is neutral
-  const p = plan(info, {...s, hero: 0});
-  assert.deepEqual(p.lightInner.map(a => a.hex), ['#e59c1e']);
-  assert.deepEqual(p.dropped.map(a => a.hex), ['#ada01f']);
-  assert.equal(p.lightFromAnchor?.hex, '#f5de31');                     // yellow (L* 88 ≥ 85) is the light end
+test('splitSteps: whole steps in proportion, at least one per section, summing up', () => {
+  assert.deepEqual(splitSteps([1, 1], 8), [4, 4]);
+  assert.deepEqual(splitSteps([40.9, 42.0], 9), [4, 5]);
+  assert.deepEqual(splitSteps([100, 1, 1], 5), [3, 1, 1]);
 });
-test('salmon with the prototype dark end reproduces version 4 (hero at step 4, even steps)', () => {
-  const s: Settings = {...defaultSettings(SALMON), hero: 0, dark: {L: 30, C: 50, h: 35}};
-  const r = generate(SALMON, s);
-  assert.equal(r.heroStep, 4);
-  assert.equal(r.swatches[3].hex, '#fb6246');
-  assert.equal(r.swatches[8].hex, '#f5de31');
-  const v4 = ['#85231c', '#ae392a', '#d34d38', '#fb6246', '#f57a3d', '#f29035', '#f0a72f', '#f1c02c', '#f5de31'];
-  r.swatches.forEach((sw, i) => assert.ok(deltaE2000(sw.lab, hexToLab(v4[i])) < 1.2, `step ${i + 1}: ${sw.hex} vs ${v4[i]}`));
-  assert.ok(r.checks.monotone); assert.ok(r.checks.spread < 1.1, `spread ${r.checks.spread}`);
+const E = (...hs: string[]) => hs.map(hex => ({hex, exact: true}));
+test('one color → proposed dark and light ends in its hue, even steps; pinned it appears exactly', () => {
+  const r = generate(A('#fb6246'), DEFAULT_SETTINGS);
+  assert.equal(r.stops.length, 3); assert.equal(r.stops[1].exact, false); assert.ok(r.stops[1].nearestDE < 3);
+  assert.ok(r.checks.monotone); assert.ok(r.checks.even, `spread ${r.checks.spread}`);
+  close(r.stops[0].lch[2], 38.9, 0.6); close(r.stops[2].lch[2], 38.9, 0.6);
+  const p = generate(E('#fb6246'), DEFAULT_SETTINGS);
+  assert.equal(p.swatches[p.stops[1].position - 1].hex, '#fb6246'); assert.equal(p.stops[1].nearestDE, 0);
 });
-test('fixed hero step and endpoint constraints', () => {
-  const s: Settings = {...defaultSettings(SALMON), hero: 0, heroStep: 6, dark: {L: 90, C: 200, h: 39}};
-  const r = generate(SALMON, s);
-  assert.equal(r.heroStep, 6); assert.equal(r.swatches[5].hex, '#fb6246');
-  assert.ok(r.plan.darkEnd.L < r.plan.hero.lch[0]);                    // dark end stays darker than the hero
-  assert.ok(r.plan.darkEnd.C <= maxChroma(r.plan.darkEnd.L, 39) + 1e-6); // and inside the gamut
+test('salmon red + orange + yellow as guides: yellow is the light end and exact, checks pass', () => {
+  const r = generate(A('#fb6246', '#e59c1e', '#f5de31'), DEFAULT_SETTINGS);
+  assert.deepEqual(r.stops.map(s => s.kind), ['dark', 'anchor', 'anchor', 'anchor']);
+  assert.deepEqual(r.stops.map(s => s.exact), [true, false, false, true]);
+  assert.equal(r.swatches[r.swatches.length - 1].hex, '#f5de31');
+  assert.ok(r.checks.monotone && r.checks.even && r.checks.spanOk && r.checks.hue.ok, JSON.stringify(r.checks));
 });
-test('as-given interpolation of the salmon goes up and down in L*', () => {
-  const g = asGiven(SALMON, 9), L = g.map(x => x.lab[0]);
-  assert.ok(!L.every((v, i) => i === 0 || v > L[i - 1]));
-  assert.equal(stepsOf(g).length, 8);
+test('guide vs pinned with an even number of steps (purple, 10 steps)', () => {
+  const g = generate(A('#1915C5', '#BB9CEC', '#F6FFEA'), {steps: 10, dark: null, light: null});
+  const p = generate([{hex: '#1915C5'}, {hex: '#BB9CEC', exact: true}, {hex: '#F6FFEA'}], {steps: 10, dark: null, light: null});
+  assert.ok(g.checks.even, `guide spread ${g.checks.spread}`); assert.ok(g.stops[1].nearestDE > 0);
+  assert.ok(!p.checks.even, `pinned spread ${p.checks.spread}`); assert.ok(p.swatches.some(s => s.hex === '#bb9cec'));
 });
-test('space explorer pins the hero in every space', () => {
-  const rows = compareSpaces('#2050c0', '#80a040', '#f0d020', 9, 5);
-  assert.equal(rows.length, 6);
-  for (const r of rows) { assert.equal(r.steps.length, 9); assert.equal(r.steps[4], '#80a040'); }
+test('the full fishualize salmon set warns about the olive and the gray-blue', () => {
+  const r = generate(A('#fb6246', '#e59c1e', '#f5de31', '#ada01f', '#bbc0cd'), DEFAULT_SETTINGS);
+  const w = Object.fromEntries(r.stops.filter(s => s.kind === 'anchor').map(s => [s.hex, s.warnings.join('; ')]));
+  assert.match(w['#bbc0cd'], /neutral/); assert.match(w['#ada01f'] + w['#e59c1e'] + w['#fb6246'], /turns back/);
+  assert.equal(r.checks.hue.kind, 'turn');
+  assert.ok(!r.checks.even || !r.checks.monotone);
+});
+test('a pasted palette, all pinned, is measured as it is (YlOrRd)', () => {
+  const hs = ['#ffffcc', '#ffeda0', '#fed976', '#feb24c', '#fd8d3c', '#fc4e2a', '#e31a1c', '#bd0026', '#800026'];
+  const r = generate(E(...hs), DEFAULT_SETTINGS);
+  assert.deepEqual(r.swatches.map(s => s.hex), [...hs].reverse());
+  close(r.checks.spread, 2.32, 0.02);
+});
+test('user ends stay in gamut and on their side; steps raised for many pinned colors', () => {
+  const r = generate(A('#fb6246'), {steps: 9, dark: {L: 90, C: 200, h: 39}, light: null});
+  assert.ok(r.stops[0].lab[0] < 61.4); assert.ok(r.stops[0].lch[1] <= maxChroma(r.stops[0].lab[0], 39) + 1e-6);
+  const many = generate(E('#330000', '#aa2200', '#ee6633', '#ffaa88', '#ffeedd'), {steps: 3, dark: null, light: null});
+  assert.equal(many.steps, 5); assert.ok(many.stepsRaised);
+  assert.equal(generate(A('#330000', '#aa2200', '#ee6633', '#ffaa88', '#ffeedd'), {steps: 3, dark: null, light: null}).steps, 3);
+});
+
+// Hue check on known palettes, dark → light. ColorBrewer and matplotlib values as published.
+const KNOWN: Record<string, [string[], 'grey' | 'ok' | 'turn' | 'jump']> = {
+  Greys: [['#000000', '#252525', '#525252', '#737373', '#969696', '#bdbdbd', '#d9d9d9', '#f0f0f0', '#ffffff'], 'grey'],
+  Blues: [['#08306b', '#08519c', '#2171b5', '#4292c6', '#6baed6', '#9ecae1', '#c6dbef', '#deebf7', '#f7fbff'], 'ok'],
+  YlOrRd: [['#800026', '#bd0026', '#e31a1c', '#fc4e2a', '#fd8d3c', '#feb24c', '#fed976', '#ffeda0', '#ffffcc'], 'ok'],
+  viridis: [['#440154', '#472d7b', '#3b528b', '#2c728e', '#21918c', '#28ae80', '#5ec962', '#addc30', '#fde725'], 'ok'],
+  magma: [['#000004', '#1c1044', '#4f127b', '#812581', '#b5367a', '#e55964', '#fb8761', '#fec287', '#fcfdbf'], 'ok'],
+  'Lego (blue end, orange, sky blue)': [['#2C45BE', '#7C5499', '#9E6279', '#B3705D', '#CA8234', '#B29D85', '#9DAAAA', '#61BDE2', '#D4EFFD'], 'jump'],
+};
+for (const [name, [hexes, kind]] of Object.entries(KNOWN)) {
+  test(`hue check: ${name} → ${kind}`, () => assert.equal(hueCheck(hexes.map(h => labToLch(hexToLab(h)))).kind, kind));
+}
+test('hue check inside generate: salmon 3 colors pass, the Lego pair warns about grey', () => {
+  assert.ok(generate(A('#fb6246', '#e59c1e', '#f5de31'), DEFAULT_SETTINGS).checks.hue.ok);
+  const r = generate(A('#CA8234', '#61BDE2'), {steps: 9, dark: {L: 35, C: 75, h: 297}, light: null});
+  assert.equal(r.checks.hue.kind, 'jump');
+  assert.match(r.stops.map(s => s.warnings.join()).join(), /opposite hue to #CA8234: the path between them goes through grey/);
 });

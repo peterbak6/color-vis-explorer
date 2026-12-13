@@ -5,29 +5,27 @@ src/
   core/                 pure, dependency-free, tested with node --test (core.test.ts)
     color.ts            sRGB ↔ XYZ (D65) ↔ CIELAB / LCh, OKLab, HSL, CIEDE2000, gamut test, maxChroma(L, h), chroma-only clipping
     extract.ts          seeded PRNG (mulberry32), k-means++ in OKLab, dominantColors(rgba, k)
-    palette.ts          the method: anchors → plan → path → equal-ΔE sampling → checks; asGiven()
-    spaces.ts           six-space interpolation for the explorer
+    palette.ts          the method: anchors → stops → positions → equal-ΔE sampling → checks
   ui/
-    Charts.tsx          PaletteStrip, MiniStrip, LProfile, SideView (draggable endpoints), Wheel, Sparkline
-    SpaceExplorer.tsx   collapsible comparison table
-  presets.ts            source palettes (fishualize Salmo salar)
-  App.tsx               state, source loading (preset / image / hex), panel, layout
+    Charts.tsx          PaletteStrip, TopView and SideView (draggable LCh handles), InUse (hexagon demos)
+  presets.ts            start colors (fishualize Salmo salar)
+  App.tsx               state, sources (preset / image / hex), colors list, steps, export, layout
 ```
 
 ## The method (`palette.ts`)
-1. **Anchors** — `describeAnchors` adds CIELAB / LCh; neutrals (C* < 10) are proposed off. Hero proposal: largest share × C*.
-2. **Plan** — anchors darker than the hero form the dark side, lighter ones the light side. On each side the outermost anchor is the end; inner anchors are kept only if their hue lies between the hero's and the end's hue, in order (the salmon's olive is dropped this way).
-   - Light end: the lightest anchor itself if L* ≥ 85, otherwise an added end at L* 93 in its hue, chroma ≤ 90 % of the gamut maximum.
-   - Dark end: the darkest anchor itself if L* ≤ 35, otherwise the gamut rule — the lowest L* in [20, 35] where the hue can still hold C* 60 — with C* = 0.7 × the anchor's chroma (≤ 90 % of the gamut maximum).
-   - User endpoints override the proposal; `constrainDark/Light` keep them in gamut and on the correct side of the hero.
-3. **Path** — two Bezier curves in CIELAB (De Casteljau): dark end → inner anchors → hero, hero → inner anchors → light end. Two control points = a straight line.
-4. **Sampling** — each segment is sampled densely (600 points) and its CIEDE2000 arc length accumulated. The hero lands at step `round((n − 1) · S_dark / (S_dark + S_light)) + 1` unless fixed; each segment is then sampled at equal arc length.
-5. **Gamut mapping** — samples outside sRGB keep L* and h and lose chroma (never RGB clamping, which shifts lightness).
-6. **Checks** — monotone L*, spread = max ÷ min ΔE2000 (≤ 1.2), L* span (≥ 50), clipped steps.
+1. **Stops** — the user's colors sorted by L* (dark → light). Every one of them appears exactly in the palette.
+   - Dark end: the darkest color itself if L* ≤ 35, otherwise a proposed end in its hue: the lowest L* in [20, 35] where the hue can still hold C* 60 (and ≥ 8 below the color), C* = 0.7 × the color's chroma, ≤ 90 % of the gamut maximum.
+   - Light end: the lightest color itself if L* ≥ 85, otherwise a proposed end at L* 93 in its hue, C* ≤ 90 % of the gamut maximum.
+   - With a single color both ends are proposed. User-adjusted ends override the proposal; `constrainEnd` keeps them in gamut and on their side.
+2. **Path** — straight lines in CIELAB between consecutive stops; each one's perceptual length is its CIEDE2000 arc length (240 samples).
+3. **Sections** — the exact stops (the ends and pinned colors) cut the path into sections. Each section gets a whole number of steps in proportion to its length (`splitSteps`, largest remainder, at least one). n is raised to the number of exact stops if needed. Guide colors are only corners of the path.
+4. **Sampling** — inside each section, the steps sit at equal arc length (equal ΔE2000), across guide corners; steps outside sRGB keep L* and h and lose chroma (never RGB clamping, which shifts lightness). Each guide reports its nearest step and the ΔE2000 to it.
+5. **Checks and warnings** — monotone L*, spread (≤ 1.2), L* span (≥ 50), clipped steps, and `hueCheck`; per stop: neutral, near-equal lightness, plus the hue problem attached to the nearest stop.
+   `hueCheck` reads only steps with C* ≥ 15 (grey has no reliable hue, so Greys passes). It fails when the hue changes direction (changes under 8° ignored) or jumps more than 90° between colored neighbours (the path crossed the grey axis between opposite hues). A long sweep in one direction passes: viridis turns 225°, its largest step is 49°. Tested on Greys, Blues, YlOrRd, viridis, magma, the full salmon set (turns back) and an orange + sky blue pair (jumps).
 
-Thresholds live in `RULES` (one place). The test suite reproduces the lecture's salmon *version 4* (prototype dark end LCh 30/50/35) within ΔE2000 1.2 per step.
+All thresholds live in `RULES`.
 
 ## Rules of thumb
 - **Pure first.** Colour logic lives in `core/` with tests; components only wire it up.
 - **One RULES object.** Every proposed threshold is named there and documented in DESIGN.md.
-- **Deterministic.** No `Math.random`: k-means uses the seeded PRNG.
+- **Deterministic.** No `Math.random`: k-means and the demo noise use the seeded PRNG.
