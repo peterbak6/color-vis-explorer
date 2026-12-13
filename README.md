@@ -12,7 +12,22 @@ npm test         # node --test, pure modules only
 npm run build    # type-check + production build into dist/
 ```
 
-Deployment: Cloudflare Pages, build command `npm run build`, output `dist/` (see `wrangler.jsonc`). CI (`.github/workflows/ci.yml`) runs tests and the build on every push to `main`.
+## Deployment
+
+**GitHub CI** (`.github/workflows/ci.yml`) runs `npm ci`, the tests and the production build on every push and pull request to `main`.
+
+**Cloudflare Pages** builds and deploys from the GitHub repo (Workers & Pages → Create → Pages → Connect to Git → `peterbak6/color-vis-explorer`):
+
+| Setting | Value |
+|---|---|
+| Project name | `color-vis-explorer` (must match `name` in `wrangler.jsonc`) |
+| Production branch | `main` |
+| Framework preset | None |
+| Build command | `npm test && npm run build` (a failing test stops the deploy) |
+| Build output directory | `dist` |
+| Node.js | 24.12.0, read from `.node-version` (no variable needed) |
+
+`wrangler.jsonc` sets `pages_build_output_dir` and `compatibility_date`, so it is the source of truth: the dashboard shows those fields but does not let you edit them. Every push to `main` deploys to production; other branches and pull requests get preview URLs. The custom domain (under visualanalytics.dev) is added afterwards in the project's **Custom domains** tab.
 
 - Design and interaction rules: [DESIGN.md](DESIGN.md)
 - Code structure and the algorithm: [ARCHITECTURE.md](ARCHITECTURE.md)
