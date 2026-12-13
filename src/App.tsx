@@ -5,9 +5,10 @@ import {type Anchor, DEFAULT_SETTINGS, type Endpoint, type Result, type Settings
 import {PRESETS} from './presets.ts';
 import {type Edit, InUse, keyOf, type Key, PaletteStrip, SideView, TopView} from './ui/Charts.tsx';
 
-type Source = {kind: 'preset' | 'image' | 'paste'; label: string; image?: string; suggestions?: Dominant[]; credit?: {text: string; url: string}};
+type Source = {kind: 'preset' | 'image' | 'paste'; label: string; presetId?: string; image?: string; suggestions?: Dominant[]; credit?: {text: string; url: string}};
 const f1 = (v: number) => v.toFixed(1);
 const preset = PRESETS[0];
+const presetSource = (p: (typeof PRESETS)[number]): Source => ({kind: 'preset', presetId: p.id, label: p.title, credit: {text: p.source, url: p.sourceUrl}});
 
 /** Image file → downscaled RGBA → dominant colours (k-means, fixed seed). */
 async function readImage(file: File): Promise<{colors: Dominant[]; url: string}> {
@@ -48,7 +49,7 @@ function useHistory(initial: Snap) {
 const once = () => `once${Math.random()}`;
 
 export default function App() {
-  const [src, setSrc] = useState<Source>({kind: 'preset', label: preset.title, credit: {text: preset.source, url: preset.sourceUrl}});
+  const [src, setSrc] = useState<Source>(presetSource(preset));
   const {cur: {anchors, s}, update, undo, redo, canUndo, canRedo} = useHistory({anchors: preset.anchors, s: DEFAULT_SETTINGS});
   const [hover, setHover] = useState<Key | null>(null);
   const [paste, setPaste] = useState('#fb6246, #e59c1e, #f5de31');
@@ -100,7 +101,11 @@ export default function App() {
         <aside>
           <div className="eyebrow">START FROM</div>
           <div className="segments">
-            <button type="button" className={src.kind === 'preset' ? 'active' : ''} aria-pressed={src.kind === 'preset'} onClick={() => start({kind: 'preset', label: preset.title, credit: {text: preset.source, url: preset.sourceUrl}}, preset.anchors)}>Salmon</button>
+            <select className={src.kind === 'preset' ? 'active' : ''} value={src.kind === 'preset' ? src.presetId : ''} aria-label="Color palette"
+              onChange={e => { const p = PRESETS.find(x => x.id === e.target.value); if (p) start(presetSource(p), p.anchors); }}>
+              {src.kind !== 'preset' && <option value="" disabled>Palette…</option>}
+              {PRESETS.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+            </select>
             <button type="button" className={src.kind === 'image' ? 'active' : ''} aria-pressed={src.kind === 'image'} onClick={() => setSrc(x => ({...x, kind: 'image'}))}>Image</button>
             <button type="button" className={src.kind === 'paste' ? 'active' : ''} aria-pressed={src.kind === 'paste'} onClick={() => setSrc(x => ({...x, kind: 'paste'}))}>Hex codes</button>
           </div>

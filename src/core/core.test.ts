@@ -104,3 +104,12 @@ test('hue check inside generate: salmon 3 colors pass, the Lego pair warns about
   assert.equal(r.checks.hue.kind, 'jump');
   assert.match(r.stops.map(s => s.warnings.join()).join(), /opposite hue to #CA8234: the path between them goes through grey/);
 });
+
+test('Cursed Child: pinned it just fails even steps; as guides all checks pass and every color stays within ΔE 1.5', () => {
+  const hs = ['#f5eca3', '#e5ba40', '#d1a03a', '#c67c29', '#704a1f'];
+  const pinned = generate(hs.map(hex => ({hex, exact: true})), DEFAULT_SETTINGS);
+  assert.ok(!pinned.checks.even && pinned.checks.monotone && pinned.checks.hue.ok && pinned.checks.spanOk);
+  const g = generate(hs.map(hex => ({hex})), DEFAULT_SETTINGS);
+  assert.ok(g.checks.even && g.checks.monotone && g.checks.hue.ok && g.checks.spanOk && g.checks.clipped === 0, JSON.stringify(g.checks));
+  assert.ok(g.stops.every(s => s.nearestDE < 1.5));
+});
